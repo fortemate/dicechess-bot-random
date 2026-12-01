@@ -12,7 +12,7 @@
  */
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { DEFAULT_BASE_URL, USER_AGENT, type Clocks, type MoveTree } from './client.js';
+import { BotClient, DEFAULT_BASE_URL, matchingMoveTree, type Clocks, type MoveTree } from './client.js';
 import { chooseMove, type TurnContext } from './strategy.js';
 
 export const SIGNATURE_HEADER = 'x-dicechess-signature';
@@ -62,8 +62,19 @@ export async function handleDelivery(
 		return { status: 401, body: { error: 'invalid signature' } };
 	}
 	let tree: MoveTree | null | undefined = envelope.state?.legalMoves;
-	tree ??= await fetchLegalMoves(baseUrl, envelope.gameId); // inline cap exceeded — public fetch
-	return { status: 200, body: { moves: await chooseMove(contextFromEnvelope(envelope, tree ?? {})) } };
+	if (tree == null) {
+		const client = new BotClient({ baseUrl, maxRetries: 0 });
+		try {
+			const fetched = await client.legalMoves(envelope.gameId);
+			tree = envelope.state ? matchingMoveTree(envelope.state, fetched) : null;
+		} catch {
+			return { status: 502, body: { error: 'move tree fetch failed' } };
+		}
+		if (tree === null) {
+			return { status: 409, body: { error: 'no matching move tree for delivery' } };
+		}
+	}
+	return { status: 200, body: { moves: await chooseMove(contextFromEnvelope(envelope, tree)) } };
 }
 
 /**
@@ -78,10 +89,4 @@ export function contextFromEnvelope(envelope: { seat: 'White' | 'Black'; state?:
 		activeSeat: envelope.seat,
 		clocks: (envelope.state?.clocks as Clocks | null) ?? null,
 	};
-}
-
-async function fetchLegalMoves(baseUrl: string, gameId: string): Promise<MoveTree> {
-	const res = await fetch(`${baseUrl}/games/${encodeURIComponent(gameId)}/moves`, { headers: { 'User-Agent': USER_AGENT } });
-	const data = (await res.json()) as { legalMoves?: MoveTree };
-	return data.legalMoves ?? {};
 }

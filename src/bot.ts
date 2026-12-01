@@ -16,12 +16,13 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { BotClient, DEFAULT_BASE_URL, type GameSummary } from './client.js';
+import { pathToFileURL } from 'node:url';
+import { BotClient, matchingMoveTree, DEFAULT_BASE_URL, type GameSummary } from './client.js';
 import { chooseMove, type TurnContext } from './strategy.js';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function playTurn(client: BotClient, game: GameSummary, seeded: Set<string>): Promise<void> {
+export async function playTurn(client: BotClient, game: GameSummary, seeded: Set<string>): Promise<void> {
 	const gameId = game.gameId;
 
 	if (!seeded.has(gameId)) {
@@ -33,10 +34,27 @@ async function playTurn(client: BotClient, game: GameSummary, seeded: Set<string
 		seeded.add(gameId);
 	}
 
-	// One call gets dfen + clocks + the inline legal-move tree together; fall back to the
-	// dedicated (never-capped) endpoint only if the tree was too large to inline (rare).
 	const state = await client.snapshot(gameId);
-	const tree = state.legalMoves ?? (await client.legalMoves(gameId));
+	if (
+		!Number.isSafeInteger(state.version) ||
+		state.version !== game.version ||
+		state.activeSeat !== game.seat ||
+		state.dicePending !== true ||
+		typeof state.dfen !== 'string' ||
+		state.dfen.length === 0
+	) {
+		console.warn(`game ${gameId.slice(0, 8)}: pending state changed; retrying next poll`);
+		return;
+	}
+
+	let tree = state.legalMoves;
+	if (tree == null) {
+		tree = matchingMoveTree(state, await client.legalMoves(gameId));
+		if (tree === null) {
+			console.warn('game ' + gameId.slice(0, 8) + ': move tree unavailable for v' + state.version + '; retrying next poll');
+			return;
+		}
+	}
 	const ctx: TurnContext = { dfen: state.dfen, legalMoves: tree, activeSeat: state.activeSeat, clocks: state.clocks };
 
 	const moves = await chooseMove(ctx);
@@ -109,9 +127,11 @@ async function main(): Promise<void> {
 	await new Promise<never>(() => {});
 }
 
-try {
-	await main();
-} catch (e) {
-	console.error(e);
-	process.exit(1);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+	try {
+		await main();
+	} catch (e) {
+		console.error(e);
+		process.exit(1);
+	}
 }
