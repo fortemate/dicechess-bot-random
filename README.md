@@ -116,3 +116,9 @@ create the Function App, deploy, register, and join the ladder, end to end.
 
 This starter uses **polling** — the simplest mode, ideal for a cron/serverless
 function. For pure serverless register a **webhook** (the server POSTs your turns).
+
+When inline `legalMoves` is missing or null, polling and webhooks fetch the tree from
+`GET /games/{id}/moves` and require the version, DFEN, and pending roll to match.
+Polling skips submission and checks again on the next poll if the game state changes
+or the tree is unavailable. Webhooks return an error for an unusable tree.
+A matching empty tree means a forced pass.

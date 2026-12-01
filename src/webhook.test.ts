@@ -105,3 +105,35 @@ test('contextFromEnvelope defaults sensibly when state is missing (e.g. the fetc
 	assert.equal(ctx.clocks, null, 'Unlimited games (and missing data) must read as null, not throw');
 	assert.deepEqual(ctx.legalMoves, { d2d4: {} });
 });
+
+for (const inline of [undefined, null]) {
+	test('signed delivery validates fetched moves with inline ' + inline, async (t) => {
+		const state = { version: 4, dfen: 'position', dicePending: true, legalMoves: inline };
+		let result: unknown;
+		const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(result)));
+		const raw = JSON.stringify({ type: 'yourTurn', gameId: 'g1', seat: 'White', state });
+		const ts = now();
+		const headers = { [TIMESTAMP_HEADER]: ts, [SIGNATURE_HEADER]: sign(SECRET, ts, raw) };
+		const deliver = () => handleDelivery(headers, raw, SECRET, 'https://bot.invalid');
+		const fresh = { ...state, legalMoves: { e2e4: {} } };
+
+		result = fresh;
+		assert.deepEqual(await deliver(), { status: 200, body: { moves: ['e2e4'] } });
+		result = { ...fresh, legalMoves: {} };
+		assert.deepEqual(await deliver(), { status: 200, body: { moves: [] } });
+		for (const unusable of [
+			{ ...fresh, version: 3 },
+			{ ...fresh, dfen: 'other position' },
+			{ ...fresh, dicePending: false },
+			{ ...fresh, legalMoves: undefined },
+			{ ...fresh, legalMoves: null },
+		]) {
+			result = unusable;
+			const response = await deliver();
+			assert.equal(response.status, 409);
+			assert.equal(Object.hasOwn(response.body, 'moves'), false);
+		}
+		fetch.mock.mockImplementation(async () => new Response('{}', { status: 503 }));
+		assert.deepEqual(await deliver(), { status: 502, body: { error: 'move tree fetch failed' } });
+	});
+}

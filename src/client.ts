@@ -54,6 +54,29 @@ export interface PublicGameState {
 	legalMoves?: MoveTree | null;
 }
 
+export type LegalMovesSnapshot = Pick<PublicGameState, 'version' | 'dfen' | 'dicePending' | 'legalMoves'>;
+
+/** Return only a tree computed for the same pending roll. */
+export function matchingMoveTree(
+	state: LegalMovesSnapshot,
+	fetched: LegalMovesSnapshot | null,
+): MoveTree | null {
+	const tree = fetched?.legalMoves;
+	if (
+		!Number.isSafeInteger(state.version) ||
+		typeof state.dfen !== 'string' ||
+		state.dfen.length === 0 ||
+		state.dicePending !== true ||
+		fetched?.version !== state.version ||
+		fetched?.dfen !== state.dfen ||
+		fetched?.dicePending !== true ||
+		tree == null ||
+		typeof tree !== 'object' ||
+		Array.isArray(tree)
+	) return null;
+	return tree;
+}
+
 export interface MoveVerdict {
 	applied: boolean;
 	version: number | null;
@@ -147,9 +170,8 @@ export class BotClient {
 		return (data.games as GameSummary[]) ?? [];
 	}
 
-	async legalMoves(gameId: string): Promise<MoveTree> {
-		const data = await this.request('GET', `/games/${encodeURIComponent(gameId)}/moves`, undefined, false);
-		return ((data.legalMoves as MoveTree) ?? {}) as MoveTree;
+	legalMoves(gameId: string): Promise<LegalMovesSnapshot> {
+		return this.request('GET', '/games/' + encodeURIComponent(gameId) + '/moves', undefined, false) as Promise<LegalMovesSnapshot>;
 	}
 
 	snapshot(gameId: string): Promise<PublicGameState> {
